@@ -17,11 +17,18 @@ defmodule Kodon.CTSResolver do
   The outermost `citeStructure` is an anchor and never produces a citable
   node itself — only its nested children are real citation levels. Each
   level's `match` and `use` are evaluated as XPath *relative to whatever the
-  parent level just resolved to* (the edition/translation div at the root),
-  so a level can target any element type — a `<div>`, an `<l>`, anything —
-  not just divs. `use` can be arbitrary XPath too, not just `@attr`: nothing
+  parent level just resolved to*, so a level can target any element type — a
+  `<div>`, an `<l>`, anything — not just divs, and `match` can reach any
+  depth (`.//l` for lines nested inside `<sp>` speeches, not just direct
+  children). `use` can be arbitrary XPath too, not just `@attr`: nothing
   stops it from being `concat(l[1]/@n, '-', l[last()]/@n)` to compute a
   range value for a wrapping element.
+
+  The root context citeStructure resolves against is whichever element
+  carries the document's base URN: `<body xml:base="...">` directly (the
+  convention real CTS-conformant corpora use), or — for hand-authored TEI
+  that predates that — a `<div type="edition">`/`<div type="translation">`
+  wrapper's `n` attribute.
 
   Bare element-name steps in `match`/`use` (`div`, `l`, not `tei:div`) are
   automatically rewritten to `*[local-name()='name']` before evaluation, so
@@ -71,6 +78,20 @@ defmodule Kodon.CTSResolver do
   @quote_regex ~r/(["'][^"']*["'])/
   @bare_element_regex ~r/(?<![:\w@])([A-Za-z_][A-Za-z0-9_\-]*)(?![\w\-:(])/
 
+  # xmerl's XPath engine doesn't implement a step chained after a
+  # parenthesized, predicate-filtered path expression — `(.//l)[1]/@n`
+  # fails outright, even though it's plain XPath 1.0 (this is a genuine
+  # xmerl gap, not a spec question: lxml/libxml2 handle it fine, and it's a
+  # natural way to write "the first/last matching element's attribute",
+  # exactly the idiom a computed range use= like
+  # `concat((.//l)[1]/@n, '-', (.//l)[last()]/@n)` needs). Rewriting
+  # `(PATH)[PRED]/@ATTR` to `PATH/@ATTR[PRED]` is a safe, order-preserving
+  # transform specifically for the attribute-step case (each element has at
+  # most one attribute of a given name, so the predicate picks out the same
+  # node either way) and lets that idiom keep working without asking anyone
+  # to rewrite their source TEI to dodge an engine-specific limitation.
+  @paren_filter_attr_step_regex ~r/\(([^()]+)\)\[([^\[\]]+)\]\/@([\w:.-]+)/
+
   # --- Public API ---
 
   @doc """
@@ -94,35 +115,38 @@ defmodule Kodon.CTSResolver do
   """
   @spec resolve(tuple(), String.t()) :: {:ok, String.t() | nil, [tuple()]} | :error
   def resolve(dom, passage) do
-    case find_edition(dom) do
+    case find_root(dom) do
       nil -> :error
-      edition -> resolve_passage(passage, cite_levels(dom), edition)
+      root -> resolve_passage(passage, cite_levels(dom), root)
     end
   end
 
   @doc """
-  Returns the document's base (work) URN — the edition/translation div's
-  `n` attribute — or `nil` if there is none.
+  Returns the document's base (work) URN — `<body xml:base="...">` if
+  present (the convention real CTS-conformant corpora use), else an
+  edition/translation div's `n` attribute (for hand-authored TEI that predates
+  putting the URN on `body` directly) — or `nil` if neither is present.
   """
   @spec base_urn(tuple()) :: String.t() | nil
   def base_urn(dom) do
-    case find_edition(dom) do
+    case find_root(dom) do
       nil -> nil
-      edition -> edition_urn(edition)
+      root -> root_urn(root)
     end
   end
 
   @doc """
   Returns the document's title — the first `<head>` that's a direct child of
-  the edition/translation div — as an xmerl element, or `nil` if there is
-  none. Callers typically render this via `Kodon.TEIParser.to_element/2` and
-  `base_text/1`.
+  the citable root (`<body>` or the edition/translation div, whichever
+  carries the base URN — see `base_urn/1`) — as an xmerl element, or `nil` if
+  there is none. Callers typically render this via
+  `Kodon.TEIParser.to_element/2` and `base_text/1`.
   """
   @spec title_element(tuple()) :: tuple() | nil
   def title_element(dom) do
-    case find_edition(dom) do
+    case find_root(dom) do
       nil -> nil
-      edition -> xpath_one(edition, "*[local-name()='head']")
+      root -> xpath_one(root, "*[local-name()='head']")
     end
   end
 
@@ -131,18 +155,18 @@ defmodule Kodon.CTSResolver do
   declaratively: every candidate at every level, each with its full URN and
   its own `subpassages`.
 
-  Returns `[]` if the document has no edition/translation div or no
+  Returns `[]` if the document has no citable root (see `base_urn/1`) or no
   citeStructure.
   """
   @spec toc(tuple()) :: [map()]
   def toc(dom) do
-    case find_edition(dom) do
+    case find_root(dom) do
       nil ->
         []
 
-      edition ->
-        base = edition_urn(edition)
-        toc_levels(cite_levels(dom), edition, "", base)
+      root ->
+        base = root_urn(root)
+        toc_levels(cite_levels(dom), root, "", base)
     end
   end
 
@@ -209,22 +233,52 @@ defmodule Kodon.CTSResolver do
          true <- end_index >= start_index do
       start_el = Enum.at(candidates, start_index)
       end_el = Enum.at(candidates, end_index)
-      {:ok, cs.unit, siblings_between(context, start_el, end_el)}
+      matched = Enum.slice(candidates, start_index..end_index)
+      {:ok, cs.unit, elements_between(context, start_el, end_el, matched)}
     else
       _ -> :error
     end
   end
 
-  defp siblings_between(context, start_el, end_el) do
-    elements =
-      context
-      |> xmlElement(:content)
-      |> Enum.filter(&match?(xmlElement(), &1))
+  # Candidates matched via a descendant path (e.g. match=".//l", lines
+  # nested inside <sp> speeches) aren't direct children of `context`, so
+  # there's no single sibling list to slice from context itself. If start_el
+  # and end_el share an immediate parent (found by walking context's own
+  # tree — xmerl's parent/sibling XPath axes don't work reliably against an
+  # already-extracted sub-element, only full document context), slice that
+  # parent's real children, preserving interstitial elements a bare `match`
+  # wouldn't itself select. When they don't share a parent (a range crossing
+  # into a different <sp>, say), there's no single sibling list that
+  # wouldn't risk rendering some element twice — fall back to just the
+  # matched candidates themselves.
+  defp elements_between(context, start_el, end_el, fallback) do
+    case {find_parent(context, start_el), find_parent(context, end_el)} do
+      {same, same} when not is_nil(same) ->
+        elements =
+          same
+          |> xmlElement(:content)
+          |> Enum.filter(&match?(xmlElement(), &1))
 
-    start_pos = Enum.find_index(elements, &(&1 == start_el))
-    end_pos = Enum.find_index(elements, &(&1 == end_el))
-    Enum.slice(elements, start_pos..end_pos)
+        start_pos = Enum.find_index(elements, &(&1 == start_el))
+        end_pos = Enum.find_index(elements, &(&1 == end_el))
+        Enum.slice(elements, start_pos..end_pos)
+
+      _ ->
+        fallback
+    end
   end
+
+  defp find_parent(xmlElement(content: content) = node, target) do
+    if Enum.any?(content, &(&1 == target)) do
+      node
+    else
+      content
+      |> Enum.filter(&match?(xmlElement(), &1))
+      |> Enum.find_value(&find_parent(&1, target))
+    end
+  end
+
+  defp find_parent(_non_element, _target), do: nil
 
   # --- Table of contents ---
 
@@ -273,18 +327,34 @@ defmodule Kodon.CTSResolver do
 
   # --- XPath evaluation ---
 
-  defp find_edition(dom) do
-    xpath_one(dom, "//*[local-name()='div'][@type='edition' or @type='translation']")
+  defp find_root(dom) do
+    case xpath_one(dom, "//*[local-name()='body'][@xml:base]") do
+      nil -> xpath_one(dom, "//*[local-name()='div'][@type='edition' or @type='translation']")
+      body -> body
+    end
   end
 
-  defp edition_urn(edition), do: attrs_map(xmlElement(edition, :attributes))["n"]
+  defp root_urn(root) do
+    attrs = attrs_map(xmlElement(root, :attributes))
+    attrs["xml:base"] || attrs["n"]
+  end
 
   defp match_candidates(%CiteLevel{match: match_expr}, context) do
-    xpath(context, rewrite_bare_elements(match_expr))
+    xpath(context, preprocess_xpath(match_expr))
   end
 
   defp use_value(%CiteLevel{use: use_expr}, element) do
-    xpath_string(rewrite_bare_elements(use_expr), element) || ""
+    xpath_string(preprocess_xpath(use_expr), element) || ""
+  end
+
+  defp preprocess_xpath(expr) do
+    expr
+    |> rewrite_paren_filter_attr_step()
+    |> rewrite_bare_elements()
+  end
+
+  defp rewrite_paren_filter_attr_step(expr) do
+    Regex.replace(@paren_filter_attr_step_regex, expr, "\\1/@\\3[\\2]")
   end
 
   defp xpath(context, expr) do

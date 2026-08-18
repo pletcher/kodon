@@ -97,6 +97,34 @@ defmodule Kodon.CTSResolverTest do
     end
   end
 
+  describe "scene-level citeStructure with a computed range use= (real drama shape: body[@xml:base], <sp>-wrapped lines)" do
+    setup do: %{dom: fixture("tei_drama_scene_shaped.xml")}
+
+    test "base_urn/1 resolves from body[@xml:base], with no edition/translation div at all", %{
+      dom: dom
+    } do
+      assert CTSResolver.base_urn(dom) == "urn:cts:greekLit:tlg9999.tlg999.test"
+    end
+
+    test "toc/1 computes each scene's range from its first/last line via (expr)[N]/@attr in use=",
+         %{dom: dom} do
+      base = CTSResolver.base_urn(dom)
+
+      assert [scene1, scene2] = CTSResolver.toc(dom)
+      assert scene1.n == "1-3"
+      assert scene1.urn == base <> ":1-3"
+      # A one-line scene still computes "4-4" (first == last) — the use=
+      # expression doesn't special-case a single line.
+      assert scene2.n == "4-4"
+      assert scene2.urn == base <> ":4-4"
+    end
+
+    test "resolve/2 matches a scene by its exact computed range", %{dom: dom} do
+      assert {:ok, "scene", [el]} = CTSResolver.resolve(dom, "1-3")
+      assert TEIParser.to_element(el).tagname == "div"
+    end
+  end
+
   describe "no citeStructure declared" do
     test "cite_levels/1 returns [], resolve/2 and toc/1 fail closed" do
       xml = """

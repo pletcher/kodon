@@ -77,10 +77,15 @@ is meant to work:
   `match` is XPath identifying matching elements (relative to the parent
   level's match — a bare element step, `l` or `div[@type='book']`, doesn't
   need a namespace prefix; it's rewritten to a `local-name()` test
-  automatically), `use` is XPath computing the citation value (usually
-  `@n`, but it can be any expression — `concat(l[1]/@n, '-', l[last()]/@n)`
-  to compute a range value for a wrapping element, for instance), and
-  `delim` is the separator prepended before that value.
+  automatically, and it can reach any depth: `.//l` for lines nested inside
+  `<sp>` speeches, not just direct children), `use` is XPath computing the
+  citation value (usually `@n`, but it can be any expression —
+  `concat((.//l)[1]/@n, '-', (.//l)[last()]/@n)` to compute a range value
+  for a wrapping element from its first/last matching descendant, a common
+  real-world pattern for e.g. citing a tragedy by scene — Kodon rewrites the
+  `(...)/@attr` part of that idiom to a form its XPath engine can actually
+  evaluate, so you can write it the natural way), and `delim` is the
+  separator prepended before that value.
 - **A citable unit can be any element** — a `<div>`, an `<l>`, anything your
   `match` names. A drama cited by line, with no book/scene/act division at
   all, just declares one level: `<citeStructure unit="line" delim=":"
@@ -95,11 +100,17 @@ is meant to work:
   `match="l"` wouldn't itself select (a `<stage>` direction or `<speaker>`
   tag between two lines) are still included in what renders.
 
-A document with no `citeStructure` still parses, but only exposes its
-top-level "edition" wrapper — no per-level structure or table of contents. If
-you're starting from TEI that predates `citeStructure` (older `cRefPattern`
-declarations, or none at all), add a `citeStructure` block to `refsDecl`; you
-usually don't need to touch the body markup itself.
+The document's base (work) URN comes from `<body xml:base="...">` — the
+convention real CTS-conformant corpora (e.g. Perseus's `canonical-greekLit`)
+already use, so files sourced from there typically need no change here — or,
+for hand-authored TEI that predates that, a `<div type="edition">`/
+`<div type="translation">` wrapper's `n` attribute.
+
+A document with no `citeStructure` still parses, but exposes no per-level
+structure or table of contents. If you're starting from TEI that predates
+`citeStructure` (older `cRefPattern` declarations, or none at all), add a
+`citeStructure` block to `refsDecl`; you usually don't need to touch the
+body markup itself.
 
 ## 3. Drop in your commentary
 
