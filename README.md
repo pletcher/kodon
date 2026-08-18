@@ -53,10 +53,14 @@ per work, each holding one or more `<work_id>.<version>.xml` files — the same
 corpus. `collections` above names the `<author>.<work>` ids to expose, in
 display order.
 
-Kodon does **not** infer citable structure from any particular `@type` value
-(there's no universal convention across corpora for what marks a "book" vs. a
-"poem" vs. a "chapter"). Instead it reads your TEI file's own citation
-hierarchy from a `citeStructure` declaration in `teiHeader`:
+Kodon does **not** infer citable structure from any particular element type
+or `@type` value (there's no universal convention across corpora for what
+marks a "book" vs. a "poem" vs. a "chapter" — or even whether a citable unit
+is a `<div>` at all, rather than an `<l>` or something else). Instead it
+reads your TEI file's own citation hierarchy from a `citeStructure`
+declaration in `teiHeader`, using real XPath — evaluated relative to
+whatever the parent level just resolved to, exactly the way `citeStructure`
+is meant to work:
 
 ```xml
 <refsDecl n="CTS" xml:id="CTS">
@@ -70,11 +74,26 @@ hierarchy from a `citeStructure` declaration in `teiHeader`:
   node itself.
 - Each nested `citeStructure` is one level of your citation hierarchy:
   `unit` names the level (used to build labels like "Poem 1" or "Book 3"),
-  `match` is a small selector (`tagname` or `tagname[@attr='value']`) that
-  identifies matching elements, `use` names the attribute holding the
-  citation value, and `delim` is the separator prepended before that value.
+  `match` is XPath identifying matching elements (relative to the parent
+  level's match — a bare element step, `l` or `div[@type='book']`, doesn't
+  need a namespace prefix; it's rewritten to a `local-name()` test
+  automatically), `use` is XPath computing the citation value (usually
+  `@n`, but it can be any expression — `concat(l[1]/@n, '-', l[last()]/@n)`
+  to compute a range value for a wrapping element, for instance), and
+  `delim` is the separator prepended before that value.
+- **A citable unit can be any element** — a `<div>`, an `<l>`, anything your
+  `match` names. A drama cited by line, with no book/scene/act division at
+  all, just declares one level: `<citeStructure unit="line" delim=":"
+  match="l" use="@n"/>`.
 - Levels nest as a single linear chain — e.g. `book` → `section`, or just
-  `poem` on its own for verse.
+  `poem`/`line` on its own.
+- **Ranges** (`"...:280-283"`) work even for a flat, wrapper-less level like
+  that drama example: if no single element's `use` value exactly matches the
+  requested passage, Kodon looks for two elements at that level whose values
+  match the range's start and end, and resolves to everything between and
+  including them, in document order — so interstitial elements a bare
+  `match="l"` wouldn't itself select (a `<stage>` direction or `<speaker>`
+  tag between two lines) are still included in what renders.
 
 A document with no `citeStructure` still parses, but only exposes its
 top-level "edition" wrapper — no per-level structure or table of contents. If
@@ -95,12 +114,12 @@ shortname: AS
 ---
 @urn:cts:greekLit:tlg0033.tlg001:1.1-1.4
 :citation_urn: urn:cts:greekLit:tlg0033.tlg001:1.1-1.4
-A comment in **markdown**, about lines 1 through 4 of poem 1.
+A comment in **markdown**, about lines 1 through 4 of text 1.
 ---
 @urn:cts:greekLit:tlg0033.tlg001:2
 :citation_urn: urn:cts:greekLit:tlg0033.tlg001:2
 :contributors: J. Reader, K. Editor
-Another comment, about poem 2 as a whole.
+Another comment, about text 2 as a whole.
 ```
 
 Each block starts with a `@urn:...` line naming the passage it annotates,
@@ -112,17 +131,17 @@ body.
 
 ```elixir
 # router.ex
-get "/:cts_urn", MyAppWeb.OdeController, :show
+get "/:cts_urn", MyAppWeb.PassageController, :show
 
-# ode_controller.ex
+# passage_controller.ex
 def show(conn, %{"cts_urn" => full_urn}) do
   partial_urn = String.replace_leading(full_urn, "urn:cts:greekLit:", "")
 
-  case Kodon.Texts.get_poem(MyAppWeb.Site, partial_urn) do
-    {:ok, poem} ->
-      comments = Kodon.Commentary.get_comments_for_poem(MyAppWeb.Site, partial_urn)
+  case Kodon.Texts.get_text(MyAppWeb.Site, partial_urn) do
+    {:ok, text} ->
+      comments = Kodon.Commentary.get_comments_for_text(MyAppWeb.Site, partial_urn)
       collections = Kodon.Texts.collections(MyAppWeb.Site)
-      render(conn, :show, poem: poem, comments: comments, collections: collections)
+      render(conn, :show, text: text, comments: comments, collections: collections)
 
     :error ->
       conn |> put_status(:not_found) |> put_view(MyAppWeb.ErrorHTML) |> render(:"404")
@@ -131,13 +150,13 @@ end
 ```
 
 ```heex
-{# ode_html/show.html.heex #}
+{# passage_html/show.html.heex #}
 <.three_column>
   <:nav>
-    <.nav_collection :for={collection <- @collections} collection={collection} current_urn={@poem.urn} />
+    <.nav_collection :for={collection <- @collections} collection={collection} current_urn={@text.urn} />
   </:nav>
   <:text>
-    <.text_container :for={element <- @poem.elements} element={element} />
+    <.text_container :for={element <- @text.elements} element={element} />
   </:text>
   <:commentary :for={comment <- @comments}>
     <.commentary_card comment={comment} />

@@ -9,12 +9,12 @@ defmodule Kodon.Commentary do
       ---
       @urn:cts:greekLit:tlg0033.tlg001:1.1-1.4
       :citation_urn: urn:cts:greekLit:tlg0033.tlg001:1.1-1.4
-      A comment in **markdown**, about lines 1 through 4 of poem 1.
+      A comment in **markdown**, about lines 1 through 4 of text 1.
       ---
       @urn:cts:greekLit:tlg0033.tlg001:2
       :citation_urn: urn:cts:greekLit:tlg0033.tlg001:2
       :contributors: J. Reader, K. Editor
-      Another comment, about poem 2 as a whole.
+      Another comment, about text 2 as a whole.
 
   A leading `key: value` frontmatter block (terminated by a bare `---` line)
   applies to every comment in the file. Each comment block starts with a
@@ -27,20 +27,20 @@ defmodule Kodon.Commentary do
   @valid_urn ~r/^[\w.:@-]+$/
 
   @doc """
-  Returns comments for a poem, given a partial URN like
+  Returns comments for a text, given a partial URN like
   "tlg0033.tlg001.perseus-grc2:5". Matches against all commentary files,
   ignoring version identifiers.
   """
-  def get_comments_for_poem(site, partial_urn) do
+  def get_comments_for_text(site, partial_urn) do
     if Regex.match?(@valid_urn, partial_urn) do
-      do_get_comments_for_poem(site, partial_urn)
+      do_get_comments_for_text(site, partial_urn)
     else
       []
     end
   end
 
-  defp do_get_comments_for_poem(site, partial_urn) do
-    {work_id, poem_n} = parse_partial_urn(partial_urn)
+  defp do_get_comments_for_text(site, partial_urn) do
+    {work_id, text_n} = parse_partial_urn(partial_urn)
     commentary_dir = site.commentary_dir()
 
     case File.ls(commentary_dir) do
@@ -49,7 +49,7 @@ defmodule Kodon.Commentary do
         |> Enum.flat_map(fn filename ->
           commentary_dir |> Path.join(filename) |> parse_file()
         end)
-        |> Enum.filter(&matches_poem?(&1.urn, work_id, poem_n))
+        |> Enum.filter(&matches_text?(&1.urn, work_id, text_n))
         |> Enum.sort_by(& &1.citation_start)
 
       {:error, reason} ->
@@ -60,7 +60,7 @@ defmodule Kodon.Commentary do
 
   defp parse_partial_urn(partial_urn) do
     case String.split(partial_urn, ":", parts: 2) do
-      [work_version, poem_n] -> {strip_version(work_version), poem_n}
+      [work_version, text_n] -> {strip_version(work_version), text_n}
       _ -> {partial_urn, nil}
     end
   end
@@ -71,19 +71,19 @@ defmodule Kodon.Commentary do
     work_version |> String.split(".") |> Enum.take(2) |> Enum.join(".")
   end
 
-  defp matches_poem?(urn, work_id, poem_n) do
+  defp matches_text?(urn, work_id, text_n) do
     # urn like "urn:cts:greekLit:tlg0033.tlg001:5.1-5.8"
     # or       "urn:cts:greekLit:tlg0033.tlg001.perseus-grc2:5.2@token"
     with [_, rest] <- String.split(urn, "greekLit:", parts: 2),
          [work_version, citation] <- String.split(rest, ":", parts: 2) do
-      strip_version(work_version) == work_id and poem_n_from_citation(citation) == poem_n
+      strip_version(work_version) == work_id and text_n_from_citation(citation) == text_n
     else
       _ -> false
     end
   end
 
   # "5.1-5.8" -> "5",  "5.3" -> "5",  "5.2@token" -> "5"
-  defp poem_n_from_citation(citation) do
+  defp text_n_from_citation(citation) do
     citation |> String.split([".", "@"]) |> List.first()
   end
 
@@ -157,19 +157,19 @@ defmodule Kodon.Commentary do
   end
 
   defp citation_start_from_urn(urn) do
-    # Extract {poem_n, line_n} for sorting, e.g. "...tlg001:5.1-5.8" -> {5, 1}
+    # Extract {text_n, line_n} for sorting, e.g. "...tlg001:5.1-5.8" -> {5, 1}
     with [_, _, _, citation_part] <- String.split(urn, ":", parts: 4),
          first_ref <- citation_part |> String.split("-") |> List.first(),
          clean <- first_ref |> String.split("@") |> List.first(),
-         [poem | rest] <- String.split(clean, "."),
-         {poem_n, _} <- Integer.parse(poem) do
+         [text | rest] <- String.split(clean, "."),
+         {text_n, _} <- Integer.parse(text) do
       line_n =
         case rest do
           [l | _] -> elem(Integer.parse(l), 0)
           _ -> 0
         end
 
-      {poem_n, line_n}
+      {text_n, line_n}
     else
       _ -> {0, 0}
     end

@@ -33,17 +33,17 @@ defmodule Kodon.Components.ThreeColumnLayout do
     """
   end
 
-  attr :collection, :map, required: true, doc: "a %{title:, urn:, poems:} collection"
+  attr :collection, :map, required: true, doc: "a %{title:, urn:, texts:} collection"
   attr :current_urn, :string, required: true
 
   def nav_collection(assigns) do
     ~H"""
     <li>
       <details open={String.starts_with?(@current_urn, @collection.urn)}>
-        <summary class="font-semibold"><%= @collection.title %></summary>
+        <summary class="font-semibold">{@collection.title}</summary>
         <ul>
-          <%= for poem <- @collection.poems do %>
-            <.nav_poem poem={poem} collection_title={@collection.title} current_urn={@current_urn} />
+          <%= for text <- @collection.texts do %>
+            <.nav_text text={text} collection_title={@collection.title} current_urn={@current_urn} />
           <% end %>
         </ul>
       </details>
@@ -51,18 +51,18 @@ defmodule Kodon.Components.ThreeColumnLayout do
     """
   end
 
-  attr :poem, Kodon.TEIParser.Textpart, required: true
+  attr :text, :map, required: true, doc: "a %{urn:, n:, unit:} table-of-contents entry"
   attr :collection_title, :string, required: true
   attr :current_urn, :string, required: true
 
-  def nav_poem(assigns) do
+  def nav_text(assigns) do
     ~H"""
     <li>
       <a
-        href={"/" <> @poem.urn}
-        class={if @poem.urn == @current_urn, do: "menu-active", else: ""}
+        href={"/" <> @text.urn}
+        class={if @text.urn == @current_urn, do: "menu-active", else: ""}
       >
-        <%= @collection_title %> <%= @poem.n %>
+        {@collection_title} {@text.n}
       </a>
     </li>
     """
@@ -74,13 +74,13 @@ defmodule Kodon.Components.ThreeColumnLayout do
     ~H"""
     <details class="group rounded-box border border-base-300 bg-base-100 text-sm">
       <summary class="flex cursor-pointer list-none items-center justify-between px-4 py-3 gap-3">
-        <span class="font-medium truncate"><%= @comment.author %></span>
+        <span class="font-medium truncate">{@comment.author}</span>
         <code class="text-xs text-base-content/60 shrink-0">
-          <%= Kodon.Commentary.citation_from_urn(@comment.urn) %>
+          {Kodon.Commentary.citation_from_urn(@comment.urn)}
         </code>
       </summary>
       <div class="px-4 pb-4 pt-1 prose prose-sm max-w-none">
-        <%= Phoenix.HTML.raw(Kodon.Commentary.render_body(@comment.body)) %>
+        {Phoenix.HTML.raw(Kodon.Commentary.render_body(@comment.body))}
       </div>
     </details>
     """

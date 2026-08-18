@@ -11,7 +11,7 @@ defmodule Kodon.Components.TextComponents do
   # Text run (leaf node with text content)
   def text_container(%{element: %TextRun{text: text}} = assigns) do
     assigns = assign(assigns, :text, text)
-    ~H"<%= @text %>"
+    ~H"{@text}"
   end
 
   # head
@@ -79,7 +79,7 @@ defmodule Kodon.Components.TextComponents do
         <% end %>
       </div>
       <%= if show_line_n?(@element.attrs["n"]) do %>
-        <span class="select-none text-sm text-base-content/40 ml-4 shrink-0"><%= @element.attrs["n"] %></span>
+        <span class="select-none text-sm text-base-content/40 ml-4 shrink-0">{@element.attrs["n"]}</span>
       <% end %>
     </div>
     """
@@ -96,7 +96,7 @@ defmodule Kodon.Components.TextComponents do
       data-subtype={@element.attrs["subtype"]}
     >
       <span class="select-none text-xs text-base-content/40 absolute right-0">
-        <%= milestone_label(@element.attrs["subtype"]) %>.&nbsp;<%= @element.attrs["n"] %>
+        {milestone_label(@element.attrs["subtype"])}.&nbsp;{@element.attrs["n"]}
       </span>
     </div>
     """

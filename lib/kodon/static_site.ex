@@ -17,7 +17,7 @@ defmodule Kodon.StaticSite do
 
   @doc """
   Renders every route for `site` — its `extra_routes/0` plus one route per
-  poem across all of its `collections/0` — to `<output_dir>/<route>/index.html`,
+  text across all of its `collections/0` — to `<output_dir>/<route>/index.html`,
   then copies `priv/static/assets` and `priv/static/images` into `output_dir`.
 
   Returns the output directory.
@@ -26,7 +26,7 @@ defmodule Kodon.StaticSite do
   def generate(site, opts \\ []) do
     output_dir = Keyword.get(opts, :output_dir, default_output_dir())
 
-    routes = site.extra_routes() ++ ode_routes(site)
+    routes = site.extra_routes() ++ text_routes(site)
     Enum.each(routes, &generate_html_for_route(site, &1, output_dir))
 
     copy_dir("assets", output_dir)
@@ -35,11 +35,11 @@ defmodule Kodon.StaticSite do
     output_dir
   end
 
-  defp ode_routes(site) do
+  defp text_routes(site) do
     site
     |> Texts.collections()
     |> Enum.flat_map(fn collection ->
-      Enum.map(collection.poems, fn poem -> "/" <> poem.urn end)
+      Enum.map(collection.texts, fn text -> "/" <> text.urn end)
     end)
   end
 
@@ -69,7 +69,9 @@ defmodule Kodon.StaticSite do
       {:ok, files} = File.cp_r(src, dst)
       Logger.info("copied #{length(files)} file(s) to #{dst}")
     else
-      Logger.warning("nothing found at #{src} — run `mix assets.build` first if this is unexpected")
+      Logger.warning(
+        "nothing found at #{src} — run `mix assets.build` first if this is unexpected"
+      )
     end
   end
 

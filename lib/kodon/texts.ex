@@ -1,8 +1,9 @@
 defmodule Kodon.Texts do
   @moduledoc """
   Loads TEI-encoded texts for a `Kodon.Site`, exposing them as collections
-  (works) and individual citable passages ("poems" in the CTS sense — whatever
-  the document's own `citeStructure` names as its top citable unit).
+  (works) and individual citable texts — whatever the document's own
+  `citeStructure` names as its top citable unit (a poem, a book, a chapter,
+  etc.), resolved via `Kodon.CTSResolver`.
 
   Expects `site.tei_dir()` to contain one directory per author, each holding
   one directory per work, each holding one or more `<work_version>.xml` TEI
@@ -12,6 +13,7 @@ defmodule Kodon.Texts do
 
   require Logger
 
+  alias Kodon.CTSResolver
   alias Kodon.TEIParser
 
   # Guards against path traversal: partial_urn ends up embedded in a
@@ -21,8 +23,8 @@ defmodule Kodon.Texts do
 
   @doc """
   Lists all collections (works) declared by `site.collections/0`, each as
-  `%{title:, urn:, poems:}`, where `poems` are the top-level citable textparts
-  in document order.
+  `%{title:, urn:, texts:}`, where `texts` are the top-level citable
+  passages (`Kodon.CTSResolver.toc/1`'s top level) in document order.
   """
   def collections(site) do
     site.collections()
@@ -31,39 +33,33 @@ defmodule Kodon.Texts do
   end
 
   @doc """
-  Accepts a partial URN like "tlg0033.tlg001.perseus-grc2:1".
-  Returns `{:ok, poem_data}` or `:error`.
+  Accepts a partial URN like "tlg0033.tlg001.perseus-grc2:1" (or a range,
+  e.g. "...:280-283"). Returns `{:ok, text_data}` or `:error`.
   """
-  def get_poem(site, partial_urn) do
+  def get_text(site, partial_urn) do
     with true <- Regex.match?(@valid_urn, partial_urn),
-         [work_version, n] <- String.split(partial_urn, ":", parts: 2),
+         [work_version, passage] <- String.split(partial_urn, ":", parts: 2),
          [_author, _work_id, _version] <- String.split(work_version, "."),
          path when not is_nil(path) <- tei_path_for(site, work_version),
-         %TEIParser{} = parsed <- parse_cached(path),
-         textpart when not is_nil(textpart) <- find_textpart(parsed.textparts, n) do
-      elements = TEIParser.elements_for_textpart_index(parsed, textpart.index)
+         dom <- parse_cached(path),
+         {:ok, unit, xml_elements} <- CTSResolver.resolve(dom, passage) do
+      base = CTSResolver.base_urn(dom)
+      urn = base <> ":" <> passage
+      elements = TEIParser.to_elements(xml_elements, urn)
+      textpart = %{urn: urn, n: passage, unit: unit}
 
-      {:ok,
-       %{title: work_title(parsed), urn: textpart.urn, textpart: textpart, elements: elements}}
+      {:ok, %{title: work_title(dom), urn: urn, textpart: textpart, elements: elements}}
     else
       _ -> :error
     end
   end
 
-  defp find_textpart(textparts, n) do
-    Enum.find(textparts, &(&1.n == n and &1.depth == 1))
-  end
-
   defp load_collection(site, collection_id) do
     with [author, work_id] <- String.split(collection_id, ".", parts: 2),
          path when not is_nil(path) <- find_grc_file(site, author, work_id),
-         %TEIParser{} = parsed <- parse_cached(path) do
-      poems =
-        parsed.textparts
-        |> Enum.filter(&(&1.depth == 1))
-        |> Enum.sort_by(& &1.index)
-
-      %{title: work_title(parsed), urn: parsed.urn, poems: poems}
+         dom <- parse_cached(path) do
+      texts = dom |> CTSResolver.toc() |> Enum.map(&Map.drop(&1, [:subpassages]))
+      %{title: work_title(dom), urn: CTSResolver.base_urn(dom), texts: texts}
     else
       error ->
         Logger.warning("Failed to load collection #{collection_id}: #{inspect(error)}")
@@ -112,7 +108,7 @@ defmodule Kodon.Texts do
   end
 
   # Cheap in-process memoization so a static-site build (which requests every
-  # poem in a work individually) only parses each TEI file once.
+  # text in a work individually) only parses each TEI file once.
   defp parse_cached(path) do
     key = {__MODULE__, :parsed, path}
 
@@ -127,15 +123,13 @@ defmodule Kodon.Texts do
     end
   end
 
-  defp work_title(%TEIParser{textparts: textparts} = parsed) do
-    with edition when not is_nil(edition) <- Enum.find(textparts, &(&1.depth == 0)),
-         head when not is_nil(head) <-
-           parsed
-           |> TEIParser.elements_for_textpart_index(edition.index)
-           |> Enum.find(&(&1.tagname == "head")) do
-      head |> TEIParser.base_text() |> TEIParser.collapse_whitespace()
-    else
-      _ -> nil
+  defp work_title(dom) do
+    case CTSResolver.title_element(dom) do
+      nil ->
+        nil
+
+      head ->
+        head |> TEIParser.to_element() |> TEIParser.base_text() |> TEIParser.collapse_whitespace()
     end
   end
 end

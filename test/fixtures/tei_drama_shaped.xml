@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xmlns="http://www.tei-c.org/ns/1.0">
+  <teiHeader>
+    <fileDesc>
+      <titleStmt><title>Test Drama</title></titleStmt>
+      <publicationStmt><p>Test</p></publicationStmt>
+      <sourceDesc><p>Test</p></sourceDesc>
+    </fileDesc>
+    <encodingDesc>
+      <refsDecl n="CTS" xml:id="CTS">
+        <citeStructure match="/TEI/text/body" use="@xml:base">
+          <citeStructure unit="line" delim=":" match="l" use="@n"/>
+        </citeStructure>
+      </refsDecl>
+    </encodingDesc>
+  </teiHeader>
+  <text>
+    <body>
+      <div type="edition" n="urn:cts:greekLit:tlg0006.tlg003.test" xml:lang="grc">
+        <head>Test Drama</head>
+        <speaker>Test Speaker</speaker>
+        <l n="1">line one</l>
+        <l n="2">line two</l>
+        <l n="3">line three</l>
+        <stage>a stage direction</stage>
+        <l n="4">line four</l>
+        <l n="5">line five</l>
+      </div>
+    </body>
+  </text>
+</TEI>
