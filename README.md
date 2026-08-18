@@ -1,0 +1,183 @@
+# Kodon
+
+Kodon renders TEI-encoded texts alongside aligned markdown commentary as a
+three-column Phoenix site (navigation, text, commentary), and can build/serve
+a static export of it. Drop in your own TEI XML and commentary markdown,
+implement one small callback module, and you have a working site.
+
+## Installation
+
+```elixir
+def deps do
+  [
+    {:kodon, path: "../kodon"} # or git:, or a Hex version once published
+  ]
+end
+```
+
+## 1. Implement `Kodon.Site`
+
+Every Kodon function takes a site module — a small behaviour telling Kodon
+where your content lives and how your Phoenix app is wired up:
+
+```elixir
+defmodule MyAppWeb.Site do
+  @behaviour Kodon.Site
+
+  @impl true
+  def tei_dir, do: Path.join(:code.priv_dir(:my_app), "static/tei/data")
+
+  @impl true
+  def commentary_dir, do: Path.join(:code.priv_dir(:my_app), "static/commentary")
+
+  @impl true
+  def collections, do: ["tlg0033.tlg001", "tlg0033.tlg002"]
+
+  @impl true
+  def endpoint, do: MyAppWeb.Endpoint
+
+  @impl true
+  def router, do: MyAppWeb.Router
+
+  @impl true
+  def extra_routes, do: ["/", "/about"]
+end
+```
+
+## 2. Drop in your TEI
+
+`tei_dir` should contain one directory per author, each with one directory
+per work, each holding one or more `<work_id>.<version>.xml` files — the same
+`data/<author>/<work>/<author>.<work>.<version>.xml` layout used by Perseus's
+[`canonical-greekLit`](https://github.com/PerseusDL/canonical-greekLit)
+corpus. `collections` above names the `<author>.<work>` ids to expose, in
+display order.
+
+Kodon does **not** infer citable structure from any particular `@type` value
+(there's no universal convention across corpora for what marks a "book" vs. a
+"poem" vs. a "chapter"). Instead it reads your TEI file's own citation
+hierarchy from a `citeStructure` declaration in `teiHeader`:
+
+```xml
+<refsDecl n="CTS" xml:id="CTS">
+  <citeStructure match="/TEI/text/body" use="@xml:base">
+    <citeStructure unit="poem" delim=":" match="div[@type='textpart']" use="@n"/>
+  </citeStructure>
+</refsDecl>
+```
+
+- The outermost `citeStructure` is an anchor and never produces a citable
+  node itself.
+- Each nested `citeStructure` is one level of your citation hierarchy:
+  `unit` names the level (used to build labels like "Poem 1" or "Book 3"),
+  `match` is a small selector (`tagname` or `tagname[@attr='value']`) that
+  identifies matching elements, `use` names the attribute holding the
+  citation value, and `delim` is the separator prepended before that value.
+- Levels nest as a single linear chain — e.g. `book` → `section`, or just
+  `poem` on its own for verse.
+
+A document with no `citeStructure` still parses, but only exposes its
+top-level "edition" wrapper — no per-level structure or table of contents. If
+you're starting from TEI that predates `citeStructure` (older `cRefPattern`
+declarations, or none at all), add a `citeStructure` block to `refsDecl`; you
+usually don't need to touch the body markup itself.
+
+## 3. Drop in your commentary
+
+`commentary_dir` should contain one markdown file per contributor (or
+however you want to split them up). Each file starts with `key: value`
+frontmatter applying to every comment in the file, then one or more comment
+blocks separated by a bare `---` line:
+
+```markdown
+author: A. Scholar
+shortname: AS
+---
+@urn:cts:greekLit:tlg0033.tlg001:1.1-1.4
+:citation_urn: urn:cts:greekLit:tlg0033.tlg001:1.1-1.4
+A comment in **markdown**, about lines 1 through 4 of poem 1.
+---
+@urn:cts:greekLit:tlg0033.tlg001:2
+:citation_urn: urn:cts:greekLit:tlg0033.tlg001:2
+:contributors: J. Reader, K. Editor
+Another comment, about poem 2 as a whole.
+```
+
+Each block starts with a `@urn:...` line naming the passage it annotates,
+optionally followed by more `:key: value` metadata lines (`:citation_urn:`
+is used for display; `:contributors:` adds extra authors), then the markdown
+body.
+
+## 4. Wire it into your app
+
+```elixir
+# router.ex
+get "/:cts_urn", MyAppWeb.OdeController, :show
+
+# ode_controller.ex
+def show(conn, %{"cts_urn" => full_urn}) do
+  partial_urn = String.replace_leading(full_urn, "urn:cts:greekLit:", "")
+
+  case Kodon.Texts.get_poem(MyAppWeb.Site, partial_urn) do
+    {:ok, poem} ->
+      comments = Kodon.Commentary.get_comments_for_poem(MyAppWeb.Site, partial_urn)
+      collections = Kodon.Texts.collections(MyAppWeb.Site)
+      render(conn, :show, poem: poem, comments: comments, collections: collections)
+
+    :error ->
+      conn |> put_status(:not_found) |> put_view(MyAppWeb.ErrorHTML) |> render(:"404")
+  end
+end
+```
+
+```heex
+{# ode_html/show.html.heex #}
+<.three_column>
+  <:nav>
+    <.nav_collection :for={collection <- @collections} collection={collection} current_urn={@poem.urn} />
+  </:nav>
+  <:text>
+    <.text_container :for={element <- @poem.elements} element={element} />
+  </:text>
+  <:commentary :for={comment <- @comments}>
+    <.commentary_card comment={comment} />
+  </:commentary>
+</.three_column>
+```
+
+Import `Kodon.Components.TextComponents` and `Kodon.Components.ThreeColumnLayout`
+in your `my_app_web.ex`'s `html_helpers` block alongside your other component
+imports.
+
+## 5. Build and serve a static export
+
+In a thin `Mix.Tasks.GenerateStatic` in your own app (needs to run in an env
+where your endpoint's dev-only plugs — code reloader, live reload — are
+compiled out; see `MyAppWeb.Endpoint`'s config):
+
+```elixir
+defmodule Mix.Tasks.GenerateStatic do
+  use Mix.Task
+  @preferred_cli_env :static
+
+  def run(_) do
+    Mix.Task.run("app.start")
+    Kodon.StaticSite.generate(MyAppWeb.Site)
+  end
+end
+```
+
+```elixir
+defmodule Mix.Tasks.ServeStatic do
+  use Mix.Task
+
+  def run(args) do
+    port = case args do
+      [p | _] -> String.to_integer(p)
+      [] -> 4001
+    end
+
+    Kodon.StaticSite.serve(MyAppWeb.Site, port: port)
+  end
+end
+```

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xmlns="http://www.tei-c.org/ns/1.0">
+  <teiHeader>
+    <fileDesc>
+      <titleStmt><title>Test Prose</title></titleStmt>
+      <publicationStmt><p>Test</p></publicationStmt>
+      <sourceDesc><p>Test</p></sourceDesc>
+    </fileDesc>
+    <encodingDesc>
+      <refsDecl n="CTS" xml:id="CTS">
+        <citeStructure match="/TEI/text/body" use="@xml:base">
+          <citeStructure unit="book" delim=":" match="div[@type='book']" use="@n">
+            <citeStructure unit="section" delim="." match="div[@type='section']" use="@n"/>
+          </citeStructure>
+        </citeStructure>
+      </refsDecl>
+    </encodingDesc>
+  </teiHeader>
+  <text>
+    <body>
+      <div type="edition" n="urn:cts:greekLit:tlg0057.tlg010.test" xml:lang="grc">
+        <head>Test Prose</head>
+        <div type="book" n="1">
+          <div type="section" n="1"><p>first section</p></div>
+          <div type="section" n="2"><p>second section</p></div>
+        </div>
+        <div type="book" n="2">
+          <div type="section" n="1"><p>book two section one</p></div>
+        </div>
+      </div>
+    </body>
+  </text>
+</TEI>
